@@ -1,0 +1,21 @@
+supplier_id,supplier_name,country,payment_terms
+SUP001,Supplier 001 Ltd,CN,NET45
+SUP002,Supplier 002 Ltd,MX,NET60
+SUP003,Supplier 003 Ltd,US,NET30
+SUP004,Supplier 004 Ltd,CN,NET30
+SUP005,Supplier 005 Ltd,US,NET45
+SUP006,Supplier 006 Ltd,VN,NET45
+SUP007,Supplier 007 Ltd,MX,NET30
+SUP008,Supplier 008 Ltd,MX,NET30
+SUP009,Supplier 009 Ltd,CN,NET60
+SUP010,Supplier 010 Ltd,US,NET60
+SUP011,Supplier 011 Ltd,US,NET45
+SUP012,Supplier 012 Ltd,VN,NET60
+SUP013,Supplier 013 Ltd,CN,NET30
+SUP014,Supplier 014 Ltd,CN,NET30
+SUP015,Supplier 015 Ltd,VN,NET45
+SUP016,Supplier 016 Ltd,US,NET45
+SUP017,Supplier 017 Ltd,CN,NET60
+SUP018,Supplier 018 Ltd,VN,NET60
+SUP019,Supplier 019 Ltd,MX,NET45
+SUP020,Supplier 020 Ltd,MX,NET60

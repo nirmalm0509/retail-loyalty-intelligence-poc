@@ -1,0 +1,11 @@
+store_id,store_name,city,region,open_date,sq_ft
+S001,Store Seattle,Seattle,WEST,2019-03-01,37474
+S002,Store Portland,Portland,WEST,2019-03-01,26893
+S003,Store Denver,Denver,WEST,2019-03-01,14228
+S004,Store Austin,Austin,WEST,2019-03-01,16346
+S005,Store Chicago,Chicago,WEST,2019-03-01,9454
+S006,Store Boston,Boston,EAST,2019-03-01,31225
+S007,Store Atlanta,Atlanta,EAST,2019-03-01,22288
+S008,Store Miami,Miami,EAST,2019-03-01,8055
+S009,Store Phoenix,Phoenix,EAST,2019-03-01,25036
+S010,Store Dallas,Dallas,EAST,2019-03-01,38329
