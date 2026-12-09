@@ -1,0 +1,140 @@
+[
+  {
+    "scenario": "s1_normal",
+    "description": "Normal processing: new business day for all stores",
+    "passed": true,
+    "delta": {
+      "pos_raw": 550,
+      "pos_clean": 550,
+      "dup_keys": 0,
+      "dup_rows_removed": 0,
+      "quarantine_pos": 0,
+      "quarantine_loyalty": 0,
+      "schema_drift_fields": 0,
+      "late_restated_dates": 0,
+      "ecom_late_orders": 0,
+      "invoices": 0,
+      "layouts_pending": 0,
+      "review_pending": 0,
+      "approvals_pending": 0,
+      "recon_breaks": 0,
+      "gold_store_sales": 0.0,
+      "gold_ecom_sales": 0.0
+    }
+  },
+  {
+    "scenario": "s2_duplicates",
+    "description": "Duplicate POS transactions: same 150 lines re-sent + 40 in-file duplicates",
+    "passed": true,
+    "delta": {
+      "pos_raw": 190,
+      "pos_clean": 0,
+      "dup_keys": 150,
+      "dup_rows_removed": 190,
+      "quarantine_pos": 0,
+      "quarantine_loyalty": 0,
+      "schema_drift_fields": 0,
+      "late_restated_dates": 0,
+      "ecom_late_orders": 0,
+      "invoices": 0,
+      "layouts_pending": 0,
+      "review_pending": 0,
+      "approvals_pending": 0,
+      "recon_breaks": 0,
+      "gold_store_sales": 0.0,
+      "gold_ecom_sales": 0.0
+    }
+  },
+  {
+    "scenario": "s3_late_ecom",
+    "description": "Delayed e-commerce feed: 80 orders for 2026-11-20 arriving 9 days late",
+    "passed": true,
+    "delta": {
+      "pos_raw": 0,
+      "pos_clean": 0,
+      "dup_keys": 0,
+      "dup_rows_removed": 0,
+      "quarantine_pos": 0,
+      "quarantine_loyalty": 0,
+      "schema_drift_fields": 0,
+      "late_restated_dates": 1,
+      "ecom_late_orders": 80,
+      "invoices": 0,
+      "layouts_pending": 0,
+      "review_pending": 0,
+      "approvals_pending": 0,
+      "recon_breaks": 0,
+      "gold_store_sales": 0.0,
+      "gold_ecom_sales": 32783.480000000214
+    }
+  },
+  {
+    "scenario": "s4_malformed_loyalty",
+    "description": "Malformed loyalty events: missing member, bad timestamp, wrong type, unparsable JSON, new field",
+    "passed": true,
+    "delta": {
+      "pos_raw": 0,
+      "pos_clean": 0,
+      "dup_keys": 0,
+      "dup_rows_removed": 0,
+      "quarantine_pos": 0,
+      "quarantine_loyalty": 13,
+      "schema_drift_fields": 1,
+      "late_restated_dates": 0,
+      "ecom_late_orders": 0,
+      "invoices": 0,
+      "layouts_pending": 0,
+      "review_pending": 0,
+      "approvals_pending": 0,
+      "recon_breaks": 0,
+      "gold_store_sales": 0.0,
+      "gold_ecom_sales": 0.0
+    }
+  },
+  {
+    "scenario": "s5_missing_store",
+    "description": "Missing / unknown store identifiers on 40 of 60 POS lines",
+    "passed": true,
+    "delta": {
+      "pos_raw": 60,
+      "pos_clean": 20,
+      "dup_keys": 0,
+      "dup_rows_removed": 0,
+      "quarantine_pos": 40,
+      "quarantine_loyalty": 0,
+      "schema_drift_fields": 0,
+      "late_restated_dates": 0,
+      "ecom_late_orders": 0,
+      "invoices": 0,
+      "layouts_pending": 0,
+      "review_pending": 0,
+      "approvals_pending": 0,
+      "recon_breaks": 0,
+      "gold_store_sales": 2271.2200000006706,
+      "gold_ecom_sales": 0.0
+    }
+  },
+  {
+    "scenario": "s6_new_invoice_layout",
+    "description": "New supplier invoice layout (different labels, column order, date format, store code)",
+    "passed": true,
+    "delta": {
+      "pos_raw": 0,
+      "pos_clean": 0,
+      "dup_keys": 0,
+      "dup_rows_removed": 0,
+      "quarantine_pos": 0,
+      "quarantine_loyalty": 0,
+      "schema_drift_fields": 0,
+      "late_restated_dates": 0,
+      "ecom_late_orders": 0,
+      "invoices": 3,
+      "layouts_pending": 1,
+      "review_pending": 4,
+      "approvals_pending": 1,
+      "recon_breaks": 0,
+      "gold_store_sales": 0.0,
+      "gold_ecom_sales": 0.0
+    }
+  }
+]

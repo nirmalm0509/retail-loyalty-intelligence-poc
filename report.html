@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Store Operations & Customer Loyalty Intelligence — POC</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+:root{--ink:#1d2433;--muted:#5b6478;--accent:#2e5bff;--ok:#127a4a;--warn:#b26a00;--bad:#b3261e;--bg:#f6f7fb;--card:#fff}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;color:var(--ink);background:var(--bg);line-height:1.45}
+header{background:#141a2e;color:#fff;padding:36px 48px}header h1{margin:0 0 6px;font-size:30px}header p{margin:0;color:#c5cbe0}
+nav{position:sticky;top:0;background:#fff;border-bottom:1px solid #e3e6ef;padding:10px 48px;font-size:13px;z-index:5}nav a{color:var(--accent);margin-right:14px;text-decoration:none}
+section{padding:28px 48px;border-bottom:1px solid #e3e6ef}section h2{margin:0 0 14px;font-size:22px}section h2 span{color:var(--accent);font-weight:600;margin-right:8px}
+.grid{display:grid;gap:14px}.g2{grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
+.card{background:var(--card);border:1px solid #e3e6ef;border-radius:10px;padding:16px}.card h3{margin:0 0 8px;font-size:15px}
+.kpi{font-size:26px;font-weight:700}.kpi small{display:block;font-size:12px;font-weight:400;color:var(--muted)}
+table{border-collapse:collapse;width:100%;font-size:13px;background:#fff}th,td{border:1px solid #e3e6ef;padding:6px 8px;text-align:left;vertical-align:top}th{background:#eef1f8}
+.pass{color:var(--ok);font-weight:700}.warn{color:var(--warn);font-weight:700}.fail{color:var(--bad);font-weight:700}
+code{background:#eef1f8;padding:1px 5px;border-radius:4px;font-size:12px}ul{margin:6px 0 0 18px;padding:0}li{margin:3px 0}
+.mermaid{background:#fff;border:1px solid #e3e6ef;border-radius:10px;padding:10px}.note{color:var(--muted);font-size:13px}
+@media(max-width:900px){.g2,.g3,.g4{grid-template-columns:1fr}section,header,nav{padding-left:18px;padding-right:18px}}
+</style></head><body>
+<header><h1>Store Operations &amp; Customer Loyalty Intelligence</h1>
+<p>AI-driven retail data product on Snowflake · Bronze → Silver → Gold with AI document understanding, reconciliation controls and human approval · Database <code style="background:#2a3352;color:#fff">RETAIL_INTEL_POC</code></p></header>
+<nav><a href="#s1">1 Problem</a><a href="#s2">2 Assumptions</a><a href="#s3">3 Sources</a><a href="#s4">4 Architecture</a><a href="#s5">5 Data flow</a><a href="#s6">6 Data model</a><a href="#s7">7 Documents</a><a href="#s8">8 Controls</a><a href="#s9">9 Gold</a><a href="#s10">10 Doc evidence</a><a href="#s11">11 DQ &amp; recon</a><a href="#s12">12 Scenarios</a><a href="#s13">13 Human decisions</a><a href="#s14">14 AI log</a><a href="#s15">15 PDLC</a><a href="#s16">16 Lessons</a><a href="#s17">17 Repo</a></nav>
+
+<section id="s1"><h2><span>1</span>Problem interpretation</h2>
+<div class="grid g2"><div class="card"><h3>Business problem</h3><ul>
+<li>A multi-store retailer gets POS and inventory data as CSV, e-commerce orders and loyalty events as JSON, and invoices, audit reports and customer feedback as PDFs or text.</li>
+<li>Merchandising and loyalty teams reconcile sales and read documents by hand.</li>
+<li>Duplicates, inconsistent IDs, late feeds, malformed payloads and changing invoice formats delay reporting and hide what customers think.</li></ul></div>
+<div class="card"><h3>Intent (what "done" means)</h3><ul>
+<li>A <b>trusted Gold layer</b>: every metric traces to a source file or document, and every raw row is accounted for (kept, removed as a duplicate, or quarantined).</li>
+<li>AI extracts the document content, and every extraction carries <b>confidence, provenance and the reviewer's decision</b>.</li>
+<li><b>Humans approve</b> pricing, loyalty-reward and complaint decisions. The pipeline only fixes things itself when it's safe to (bounded self-healing).</li>
+<li>Each failure pattern is shown working, with before/after evidence.</li></ul></div></div></section>
+
+<section id="s2"><h2><span>2</span>Assumptions</h2>
+<table><tr><th>#</th><th>Assumption</th><th>Implication</th></tr>
+<tr><td>A1</td><td>No production data was supplied, so all data is <b>synthetic</b> and seeded for reproducibility: 10 stores, 200 SKUs, 20 suppliers and 3,000 loyalty members over 28 days (Nov 2026)</td><td>The failure patterns are injected deliberately so the controls can be shown working</td></tr>
+<tr><td>A2</td><td>Store and SKU codes arrive in variant forms (<code>S001</code>, <code>store-1</code>, <code>STR_001</code>, <code>s001</code>; <code>SKU00012</code>, <code>12</code>, <code>sku-12</code>)</td><td>Rule-based standardization plus a learned crosswalk, validated against master data</td></tr>
+<tr><td>A3</td><td>The e-commerce late-arrival SLA is 4 hours. A late file restates its business date rather than being rejected</td><td>Watermark table; Gold totals for that date are restated</td></tr>
+<tr><td>A4</td><td>The latest file wins for a repeated transaction/line key</td><td>Exact copies are logged as EXACT_DUPLICATE; copies with differing content are logged as CONFLICTING_VERSION</td></tr>
+<tr><td>A5</td><td>AI_EXTRACT has no native confidence score</td><td>Confidence = share of deterministic validation checks passed. Review threshold is 0.85</td></tr>
+<tr><td>A6</td><td>Runs on Snowflake Cortex with the ACCOUNTADMIN role and COMPUTE_WH</td><td>No external services; the tasks are created suspended</td></tr></table></section>
+
+<section id="s3"><h2><span>3</span>Source patterns</h2>
+<table><tr><th>Category</th><th>Feed</th><th>Format / volume</th><th>Treatment</th></tr>
+<tr><td>Structured</td><td>POS transactions</td><td>Daily CSV · 43,312 lines</td><td>Standardize IDs, hash-based dedup, quarantine invalid rows, reconcile to Gold</td></tr>
+<tr><td>Structured</td><td>Inventory snapshots</td><td>Daily CSV · 56,000 rows</td><td>Roll-forward reconciliation: previous on-hand + received − sold</td></tr>
+<tr><td>Structured</td><td>Store, SKU, supplier and promotion masters</td><td>CSV</td><td>Conformed dimensions; onboarding driven by config rows</td></tr>
+<tr><td>Semi-structured</td><td>E-commerce orders</td><td>JSON lines, nested items/payment · 3,440 orders</td><td>Contract check, FLATTEN items, late-feed watermark</td></tr>
+<tr><td>Semi-structured</td><td>Loyalty events</td><td>JSON lines, nested member/reward · 4,224 valid</td><td>Contract check, drift detection, quarantine</td></tr>
+<tr><td>Unstructured</td><td>Supplier invoices</td><td>PDF, 2 layouts · 13</td><td>AI_PARSE_DOCUMENT → AI_EXTRACT header + line table</td></tr>
+<tr><td>Unstructured</td><td>Store audit reports</td><td>PDF · 5 (15 findings)</td><td>Extract findings with area and severity</td></tr>
+<tr><td>Unstructured</td><td>Customer feedback</td><td>Free text · 15</td><td>AI_SENTIMENT, AI_CLASSIFY complaint category, AI_EXTRACT attributes</td></tr></table></section>
+
+<section id="s4"><h2><span>4</span>Architecture &amp; rationale</h2>
+<div class="mermaid">
+flowchart LR
+  subgraph SRC[Sources]
+    A1[POS CSV]:::s; A2[Inventory CSV]:::s; A3[Masters CSV]:::s; B1[E-com JSON]:::j; B2[Loyalty JSON]:::j; C1[Invoices PDF]:::d; C2[Audits PDF]:::d; C3[Feedback text]:::d
+  end
+  SRC --> STG[(Stage RAW.LANDING<br/>+ directory table)]
+  STG -->|SP_LOAD_SOURCES<br/>config-driven COPY, retry x3| BR[(RAW / Bronze<br/>lineage cols)]
+  STG -->|SP_REGISTER_DOCS| RD[(RAW.DOCUMENTS)]
+  BR -->|SP_BUILD_SILVER| SI[(CLEAN / Silver<br/>std IDs · dedup · contracts)]
+  RD -->|SP_PROCESS_DOCUMENTS<br/>Cortex AI| DX[(CLEAN.DOC_*<br/>confidence · provenance)]
+  SI --> GO[(MART / Gold<br/>dynamic tables + views)]
+  DX --> GO
+  SI -.-> Q[[QUARANTINE · DEDUP_LOG · DRIFT_LOG · WATERMARK]]
+  DX -.-> RQ[[REVIEW_QUEUE]]
+  GO -.-> AP[[APPROVAL_REQUESTS]]
+  AP -->|approved only| GO
+  GO --> DQ[[DQ_RESULTS · RECON views]]
+  GO --> AN[[ANOMALY_INSIGHTS<br/>AI_COMPLETE]]
+  classDef s fill:#e3f0ff;classDef j fill:#fff3d6;classDef d fill:#ffe3e3
+</div>
+<div class="grid g3" style="margin-top:14px">
+<div class="card"><h3>Why native Snowflake</h3>Data, AI functions, orchestration and governance live on one platform. Documents never leave the account, so lineage and access control stay in one place.</div>
+<div class="card"><h3>Why Bronze stores raw text</h3>JSON lands as raw strings (<code>FF_TEXT_LINE</code>), so even unparsable payloads are kept and quarantined instead of being silently dropped by COPY.</div>
+<div class="card"><h3>Why stored procedures + task DAG</h3>Each step is idempotent and logs to <code>PIPELINE_RUN_LOG</code>. COPY load history makes retries safe. The task chain is T_LOAD → (T_SILVER ∥ T_DOCS) → T_PROPOSALS → T_DQ → T_ANOMALY.</div></div></section>
+
+<section id="s5"><h2><span>5</span>Data flow &amp; control points</h2>
+<div class="mermaid">
+sequenceDiagram
+  participant F as Feed file
+  participant B as Bronze
+  participant S as Silver
+  participant Q as Quarantine/Logs
+  participant G as Gold
+  participant H as Human
+  F->>B: COPY (idempotent, retried 3x with backoff)
+  B->>S: standardise store/SKU via crosswalk
+  S->>Q: unresolved store/SKU, bad types -> QUARANTINE
+  S->>Q: repeated txn/line keys -> DEDUP_LOG (latest wins)
+  B->>S: JSON contract check vs SCHEMA_REGISTRY
+  S->>Q: violations -> QUARANTINE, new fields -> SCHEMA_DRIFT_LOG
+  S->>Q: arrival lag > SLA -> FEED_WATERMARK LATE_RESTATED
+  S->>G: dynamic-table refresh
+  G->>H: pricing / loyalty / complaint proposals
+  H->>G: APPROVED rows only flow into Gold
+  G->>Q: DQ rules per store + reconciliation
+</div></section>
+
+<section id="s6"><h2><span>6</span>Retail data model (Gold)</h2>
+<div class="mermaid">
+erDiagram
+  DIM_STORE ||--o{ FCT_SALES_DAILY : store_id
+  DIM_SKU ||--o{ FCT_SALES_DAILY : sku_id
+  DIM_STORE ||--o{ FCT_INVENTORY_POSITION : store_id
+  DIM_SKU ||--o{ FCT_INVENTORY_POSITION : sku_id
+  DIM_CUSTOMER ||--o{ FCT_LOYALTY_ACTIVITY : loyalty_id
+  DIM_STORE ||--o{ FCT_LOYALTY_ACTIVITY : store_id
+  DIM_SUPPLIER ||--o{ FCT_INVOICE_LINES : supplier_id
+  DIM_SKU ||--o{ FCT_INVOICE_LINES : sku_id
+  DIM_CUSTOMER ||--o{ FCT_CUSTOMER_FEEDBACK : loyalty_id
+  DIM_STORE ||--o{ FCT_STORE_AUDIT : store_id
+  FCT_SALES_DAILY { date business_date string channel number units number net_sales array source_files }
+  FCT_INVENTORY_POSITION { date snapshot_date number on_hand number expected_on_hand number variance_units }
+  FCT_LOYALTY_ACTIVITY { string event_id string origin number points string approved_by }
+  FCT_INVOICE_LINES { string doc_id string source_path float confidence boolean is_trusted }
+  FCT_CUSTOMER_FEEDBACK { string sentiment string complaint_category string priority string disposition_status }
+</div>
+<p class="note">Every fact keeps lineage columns (<code>SOURCE_FILES</code>, <code>_SOURCE_FILE</code>, <code>SOURCE_PATH</code>, <code>APPROVED_BY</code>). The facts are dynamic tables, so Snowsight lineage shows the Bronze → Gold graph.</p></section>
+
+<section id="s7"><h2><span>7</span>Document processing design</h2>
+<div class="mermaid">
+flowchart TB
+  D[New file in docs/] --> R[SP_REGISTER_DOCS<br/>directory table]
+  R --> P[AI_PARSE_DOCUMENT LAYOUT]
+  P --> C[AI_CLASSIFY doc type]
+  C --> X{AI type = folder hint?}
+  X -- no --> RV1[REVIEW_QUEUE: CLASSIFICATION_CONFLICT<br/>doc HELD]
+  X -- yes --> FP[Layout fingerprint = MD5 of label set]
+  FP --> L{Known approved layout?}
+  L -- no --> AP1[APPROVAL: NEW_DOCUMENT_LAYOUT]
+  L --> E[AI_EXTRACT header + line table<br/>layout-agnostic questions]
+  E --> V[7 deterministic checks<br/>master match · totals tie · line math · date · layout]
+  V --> CF[confidence = checks passed / 7]
+  CF -- failed check / below 0.85 --> RV2[REVIEW_QUEUE]
+  CF --> G[Gold: IS_TRUSTED when no pending review]
+  RV2 -->|SP_REVIEW_DECISION| G
+</div>
+<p class="note">Feedback runs AI_SENTIMENT, AI_CLASSIFY (7 categories) and AI_EXTRACT (customer, channel, date, summary). The confidence score checks that the sentiment and category agree. Negative feedback always raises a COMPLAINT_DISPOSITION approval request.</p></section>
+
+<section id="s8"><h2><span>8</span>Controls implemented</h2>
+<div class="grid g3">
+<div class="card"><h3>Duplicate transactions</h3>Key <code>TXN_ID-LINE_NO</code> plus a content hash. <code>QUALIFY ROW_NUMBER()</code> keeps the latest file. <code>DEDUP_LOG</code> records the copies and the files involved.</div>
+<div class="card"><h3>Late-feed management</h3><code>ARRIVAL_LAG_HRS</code> is compared with the SLA in <code>SOURCE_CONFIG</code>. <code>FEED_WATERMARK</code> marks the business date LATE_RESTATED and Gold is recomputed for it.</div>
+<div class="card"><h3>Contracts &amp; drift</h3><code>SCHEMA_REGISTRY</code> defines the required fields and their types (TIMESTAMP, INTEGER, OBJECT, ARRAY). Violations go to quarantine; unknown keys are logged and kept in <code>EXTRA_ATTRIBUTES</code>.</div>
+<div class="card"><h3>Store-level DQ</h3>13 config-driven rules in <code>DQ_RULES</code> cover validity, uniqueness, completeness, accuracy, consistency and timeliness. Results per store are in <code>DQ_STORE_SCORECARD</code>.</div>
+<div class="card"><h3>Reconciliation</h3>POS control totals Bronze → Silver → Gold, sales vs inventory roll-forward, e-commerce header vs lines, and invoice header vs lines.</div>
+<div class="card"><h3>Bounded self-healing</h3>Safe actions are automatic: retrying idempotent loads (exponential backoff), quarantining bad records, and restating late dates. Anything that changes the business meaning goes to a human.</div></div></section>
+
+<section id="s9"><h2><span>9</span>Trusted Gold layer — traceable metrics</h2>
+<div class="grid g4">
+<div class="card"><div class="kpi">$10.32M<small>Store net sales (FCT_SALES_DAILY)</small></div></div>
+<div class="card"><div class="kpi">$1.56M<small>E-commerce net sales (incl. late restated)</small></div></div>
+<div class="card"><div class="kpi">43,082<small>Trusted POS lines from 43,312 raw</small></div></div>
+<div class="card"><div class="kpi">99.53%<small>Inventory roll-forward match (254 SKU-day breaks)</small></div></div>
+<div class="card"><div class="kpi">190<small>Duplicate rows removed (150 keys)</small></div></div>
+<div class="card"><div class="kpi">53<small>Records quarantined with reason</small></div></div>
+<div class="card"><div class="kpi">4 / 15<small>Negative feedback; 7 stock-availability complaints</small></div></div>
+<div class="card"><div class="kpi">33 / 33<small>Documents parsed, classified, extracted</small></div></div></div>
+<h3 style="margin-top:18px">Store net sales (Gold)</h3>
+<table><tr><th>Store</th><th>S001</th><th>S002</th><th>S003</th><th>S004</th><th>S005</th><th>S006</th><th>S007</th><th>S008</th><th>S009</th><th>S010</th></tr>
+<tr><td>Net sales $</td><td>1,048,819</td><td>1,059,096</td><td>1,011,826</td><td>1,031,832</td><td>1,037,115</td><td>1,044,854</td><td>1,033,165</td><td>1,050,454</td><td>1,044,421</td><td>962,754</td></tr></table>
+<p class="note">Traceability: <code>RAW.POS_TRANSACTIONS._SOURCE_FILE/_FILE_ROW</code> → <code>CLEAN.POS_LINE</code> → <code>MART.FCT_SALES_DAILY.SOURCE_FILES</code>. <code>MART.RECON_POS_CONTROL_TOTALS</code> shows 0 unexplained rows and a 0 Silver–Gold difference on every date.</p></section>
+
+<section id="s10"><h2><span>10</span>Document extraction &amp; completeness evidence</h2>
+<table><tr><th>Doc type</th><th>Docs</th><th>Extracted</th><th>Avg confidence</th><th>Provenance</th><th>Review outcome</th></tr>
+<tr><td>Supplier invoice — layout A</td><td>10</td><td>10 headers, 30 lines; all totals tie</td><td>1.00 after layout approval</td><td><code>SOURCE_PATH</code>, layout fingerprint, raw extract JSON</td><td>10 layout checks closed automatically when the steward approved the template</td></tr>
+<tr><td>Supplier invoice — layout B (new)</td><td>3</td><td>3 headers, 9 lines; DD/MM date and <code>store-4</code> code standardized</td><td>0.71–0.86 before review → 1.00</td><td>as above</td><td>Layout approved; INV-B-9002 SKUs corrected (the AI read the description column instead of the article number)</td></tr>
+<tr><td>Store audit</td><td>5</td><td>15 findings (4 HIGH shrinkage, 2 HIGH cold chain, 3 pricing)</td><td>1.00</td><td><code>SOURCE_PATH</code></td><td>3 pricing findings → PRICING_CORRECTION approvals</td></tr>
+<tr><td>Customer feedback</td><td>15</td><td>15 with sentiment, category, summary, store and priority</td><td>0.88</td><td><code>SOURCE_PATH</code>, full sentiment JSON</td><td>7 flagged (neutral sentiment but a complaint category): 4 corrected, 2 confirmed, 1 pending</td></tr></table>
+<p class="note">Completeness rule <code>DOC_EXTRACTION_COMPLETE</code> shows 0 of 33 documents unextracted. In an earlier run the AI classified FB-0013 (feedback) as an audit report. That led to the folder-vs-AI conflict rule, which holds any such document for review.</p></section>
+
+<section id="s11"><h2><span>11</span>Data quality &amp; reconciliation results</h2>
+<div class="grid g2"><div class="card"><h3>Final DQ run (POST_REVIEW): 82 pass · 12 warn · 1 fail</h3>
+<table><tr><th>Rule</th><th>Result</th><th>Interpretation</th></tr>
+<tr><td>POS_STORE_RESOLVED</td><td class="fail">FAIL (40 rows)</td><td>Scenario 5's missing and unknown store IDs. Quarantined, so they're excluded from Gold</td></tr>
+<tr><td>POS_DUP_RATE (S001, S002)</td><td class="warn">WARN 97.9% / 98.8%</td><td>Scenario 2's resent file. Duplicates removed in Silver</td></tr>
+<tr><td>ECOM_TIMELINESS (10 stores)</td><td class="warn">WARN 96.2–99.0%</td><td>Scenario 3's late feed. Business date restated</td></tr>
+<tr><td>POS_UNIQUE_LINE, INV_COMPLETENESS, POS_FRESHNESS, contracts…</td><td class="pass">PASS</td><td>Silver/Gold integrity holds</td></tr></table></div>
+<div class="card"><h3>Store DQ scorecard (avg pass %)</h3>
+<table><tr><th>Store</th><th>Checks</th><th>Pass</th><th>Warn</th><th>Fail</th><th>Avg %</th></tr>
+<tr><td>S001</td><td>9</td><td>7</td><td>2</td><td>0</td><td>99.41</td></tr><tr><td>S002</td><td>9</td><td>7</td><td>2</td><td>0</td><td>99.49</td></tr>
+<tr><td>S003</td><td>9</td><td>8</td><td>1</td><td>0</td><td>99.63</td></tr><tr><td>S004</td><td>9</td><td>8</td><td>1</td><td>0</td><td>99.71</td></tr>
+<tr><td>S005</td><td>9</td><td>8</td><td>1</td><td>0</td><td>99.73</td></tr><tr><td>S006–S010</td><td>9</td><td>8</td><td>1</td><td>0</td><td>99.5–99.7</td></tr></table>
+<h3 style="margin-top:12px">Reconciliation</h3><ul>
+<li>POS control totals: <b>29 of 29 dates RECONCILED</b>, 0 unexplained rows</li>
+<li>Sales vs inventory: 99.53% match; 254 breaks listed in <code>RECON_INVENTORY_BREAKS</code> (injected shrinkage)</li>
+<li>E-commerce header vs lines: 3,440 of 3,440 match</li>
+<li>Invoice header vs lines: 13 of 13 match</li></ul></div></div></section>
+
+<section id="s12"><h2><span>12</span>Final demonstration — scenario results</h2>
+<table><tr><th>#</th><th>Scenario</th><th>Injected</th><th>Observed (delta)</th><th>Result</th></tr>
+<tr><td>1</td><td>Normal processing</td><td>New day, 550 lines</td><td>+550 raw, +550 clean, 0 reconciliation breaks</td><td class="pass">PASS</td></tr>
+<tr><td>2</td><td>Duplicate transactions</td><td>150 lines resent + 40 in-file copies</td><td>+190 raw, <b>+0 clean</b>, 150 duplicate keys / 190 rows logged</td><td class="pass">PASS</td></tr>
+<tr><td>3</td><td>Delayed e-commerce feed</td><td>80 orders for 11-20 arriving 9 days late</td><td>80 flagged late, 11-20 LATE_RESTATED, Gold e-commerce sales +$32.8k</td><td class="pass">PASS</td></tr>
+<tr><td>4</td><td>Malformed loyalty payloads</td><td>5 missing member, 3 bad timestamps, 3 wrong type, 2 unparsable, 4 new field</td><td>13 quarantined by reason; <code>campaign_code</code> drift logged, 4 events kept with extra attribute</td><td class="pass">PASS</td></tr>
+<tr><td>5</td><td>Missing store identifiers</td><td>20 blank + 20 "UNKNOWN" of 60</td><td>40 quarantined, 20 clean, reconciliation still balanced</td><td class="pass">PASS</td></tr>
+<tr><td>6</td><td>New invoice layout</td><td>3 invoices, new labels and column order</td><td>3 extracted, new layout pending approval, 4 review items</td><td class="pass">PASS</td></tr></table>
+<p class="note">Evidence: <code>CONTROL.SCENARIO_EVIDENCE</code> (before/after snapshots) and <code>tests/evidence/scenario_results.json</code>. The regression suite <code>tests/test_pipeline.py</code> passes <b>20 of 20</b>, including the idempotency re-run that loads 0 rows.</p></section>
+
+<section id="s13"><h2><span>13</span>Human decisions &amp; approval points</h2>
+<table><tr><th>Approval point</th><th>AI / rule proposal</th><th>Human decision</th><th>Effect on Gold</th></tr>
+<tr><td>New document layout</td><td>Layout B detected from its label fingerprint</td><td class="pass">Approved — data.steward</td><td>Confidence re-scored; invoices become trusted</td></tr>
+<tr><td>Extraction correction</td><td>INV-B-9002 SKUs unresolved</td><td class="warn">Corrected — ap.reviewer</td><td>3 lines now match the SKU master</td></tr>
+<tr><td>Feedback classification</td><td>7 "neutral" complaints</td><td>4 corrected to negative, 2 confirmed, 1 pending — cx.lead</td><td>The pending item is shown in <code>FCT_CUSTOMER_FEEDBACK.REVIEW_STATUS</code></td></tr>
+<tr><td>Loyalty reward adjustment</td><td>2,594 points (spend-based estimate)</td><td class="warn">Approved at <b>420 points</b> — loyalty.manager</td><td>1 APPROVED_ADJUSTMENT row in FCT_LOYALTY_ACTIVITY; the AI estimate is kept for audit</td></tr>
+<tr><td>Complaint dispositions</td><td>4 proposed actions</td><td>3 approved, 1 rejected (escalated to HR)</td><td>DISPOSITION_STATUS in FCT_CUSTOMER_FEEDBACK</td></tr>
+<tr><td>Pricing corrections</td><td>3 audit pricing findings</td><td>2 approved, 1 pending — pricing.manager</td><td>Never auto-applied</td></tr></table>
+<p class="note">A test checks that pending loyalty adjustments never reach Gold, and every decided request has a decider and a timestamp.</p></section>
+
+<section id="s14"><h2><span>14</span>AI usage &amp; validation log (<code>CONTROL.AI_USAGE_LOG</code>)</h2>
+<table><tr><th>Phase</th><th>Tool</th><th>Use</th><th>Validation / human decision</th></tr>
+<tr><td>Interpret</td><td>Cortex Code (agentic IDE)</td><td>Turned the brief into the plan and assumptions</td><td>User approved the plan</td></tr>
+<tr><td>Design</td><td>Cortex Code</td><td>Profiled sources; found the store and SKU code variants</td><td>Crosswalk covers 10/10 stores</td></tr>
+<tr><td>Build</td><td>Cortex Code</td><td>Generated the data generator, SQL, DQ rules and tests</td><td>20 tests + 6 scenarios</td></tr>
+<tr><td>Diagnose</td><td>Cortex Code</td><td>Found and fixed 5 failures: regex dialect, a UDF subquery limit, double-inserted lines on retry, dynamic-table change tracking, an unavailable model</td><td>Each fix verified by rerunning</td></tr>
+<tr><td>Run</td><td>AI_PARSE_DOCUMENT / AI_CLASSIFY / AI_EXTRACT</td><td>Document understanding</td><td>Deterministic checks; one mixed extraction schema shifted header fields, so header and lines are extracted separately</td></tr>
+<tr><td>Run</td><td>AI_SENTIMENT</td><td>Feedback sentiment</td><td>Sentiment vs category agreement → 7 sent to review</td></tr>
+<tr><td>Run</td><td>AI_COMPLETE (llama3.1-70b)</td><td>Explaining sales anomalies</td><td><b>v1 claimed a false correlation</b> (blamed a late feed from a different date). v2 limits context to the same store and date and adds volume, and correctly identifies a partial day</td></tr></table></section>
+
+<section id="s15"><h2><span>15</span>EY.ai PDLC &amp; intent-driven engineering</h2>
+<table><tr><th>PDLC stage</th><th>Intent</th><th>Artifact</th><th>Gate</th></tr>
+<tr><td>Interpretation</td><td>A trusted, traceable Gold layer</td><td>§1–3, plan</td><td>User approval</td></tr>
+<tr><td>Design</td><td>Layered, idempotent, controls first</td><td>§4–8 diagrams</td><td>Architecture review</td></tr>
+<tr><td>Build</td><td>Config and rules, not hard-coded logic</td><td><code>sql/01–05</code>, generator</td><td>Compiles + baseline run</td></tr>
+<tr><td>Test</td><td>Prove each failure pattern is handled</td><td><code>tests/*</code>, SCENARIO_EVIDENCE</td><td>20/20 + 6/6</td></tr>
+<tr><td>Deploy</td><td>Repeatable, scheduled</td><td>Task DAG (suspended), <code>deploy.sh</code></td><td>Resume tasks after sign-off</td></tr>
+<tr><td>Document</td><td>Explain decisions and AI use</td><td>This report, README, AI_USAGE_LOG</td><td>Stakeholder review</td></tr></table></section>
+
+<section id="s16"><h2><span>16</span>Measured improvement &amp; lessons learned</h2>
+<div class="grid g2"><div class="card"><h3>Measured (vs the manual process)</h3><ul>
+<li><b>Reconciliation:</b> 29 dates × 10 stores reconcile automatically. Only 254 SKU-day breaks and 53 quarantined rows need a person, out of about 100k rows.</li>
+<li><b>Sentiment triage:</b> all 15 feedback items classified and prioritized in one run. A person reviews 7 (47%); 4 P1 complaints went straight to approval.</li>
+<li><b>Completeness:</b> 33/33 documents extracted. Invoice confidence averages 1.00 after review. Every raw row is accounted for.</li>
+<li><b>New layouts:</b> handled with no code change; only a one-click steward approval was needed.</li></ul>
+<p class="note">There's no manual baseline effort in the synthetic setup. Before claiming hours saved, measure the current process time.</p></div>
+<div class="card"><h3>Lessons learned</h3><ul>
+<li>AI extraction errors look plausible. Deterministic cross-checks (totals tie, master-data match) catch them better than self-reported confidence.</li>
+<li>One large extraction schema shifted values between fields; separate, focused questions were more accurate.</li>
+<li>The LLM claimed a correlation that wasn't there when given context from other dates. Limit agent context to the same entity and date.</li>
+<li>A retried procedure duplicated child rows. Every step needs to be safe to rerun (delete-then-insert or MERGE).</li>
+<li>The landing folder is a useful second opinion on AI classification.</li></ul></div></div></section>
+
+<section id="s17"><h2><span>17</span>Code base &amp; deployment</h2>
+<pre style="background:#fff;border:1px solid #e3e6ef;padding:12px;border-radius:10px;font-size:12px">retail_poc/
+├── README.md
+├── deploy.sh                     # end-to-end deploy + baseline run
+├── generators/generate_data.py   # seeded synthetic sources + scenario files
+├── data/baseline, data/scenarios # generated sample data
+├── sql/01_setup.sql              # DB, schemas, stage, config/control tables
+├── sql/02_bronze.sql             # raw tables, SP_LOAD_SOURCES (config-driven, retry), SP_REGISTER_DOCS
+├── sql/03_silver.sql             # STD_STORE/STD_SKU, SP_BUILD_SILVER (dedup, contracts, drift, watermark, quarantine)
+├── sql/04_documents.sql          # SP_PROCESS_DOCUMENTS (Cortex), review/approval procs
+├── sql/05_gold.sql               # facts/dims, recon, DQ_RULES + SP_RUN_DQ, proposals, anomaly agent, task DAG
+├── sql/06_human_decisions.sql    # recorded reviewer/approver decisions (demo)
+├── sql/07_ai_usage_log.sql       # AI usage & validation log
+├── tests/run_scenarios.py        # 6 scenarios with before/after evidence
+├── tests/test_pipeline.py        # 20 assertions
+└── docs/report.html              # this artifact</pre></section>
+<script>mermaid.initialize({startOnLoad:true,theme:'neutral',securityLevel:'strict'});</script>
+</body></html>
